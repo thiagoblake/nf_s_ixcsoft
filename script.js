@@ -213,13 +213,13 @@ async function processNotasFiscais(notas, authHeader) {
     
     // Processar cada nota
     for (const nota of notas) {
-        console.log(`Processando PDF para nota ${nota.id}...`);
-        const pdfData = await downloadPDF(nota.id, authHeader);
+        console.log(`Processando PDF para nota ${nota.id} (Modelo: ${nota.modelo_nf || 'N/A'})...`);
+        const pdfData = await downloadPDF(nota.id, nota.modelo_nf, authHeader);
         if (pdfData) {
             console.log(`PDF obtido para nota ${nota.id}. Tamanho: ${pdfData.length} caracteres`);
             pdfStorage.set(nota.id, pdfData);
         } else {
-            console.log(`PDF não disponível para nota ${nota.id}`);
+            console.log(`PDF não disponível para nota ${nota.id} (Modelo: ${nota.modelo_nf || 'N/A'})`);
         }
         notasComPDF.push({
             ...nota,
@@ -232,124 +232,175 @@ async function processNotasFiscais(notas, authHeader) {
     displayResults(notasComPDF);
 }
 
-// Tentar baixar PDF usando os dois endpoints
-async function downloadPDF(notaId, authHeader) {
+// Função auxiliar para processar resposta e extrair base64
+async function processPDFResponse(response, endpoint) {
+    if (!response.ok) {
+        console.log(`  Resposta não OK: ${response.status} ${response.statusText}`);
+        return null;
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    let data;
+    
+    console.log(`  Content-Type: ${contentType}`);
+    
+    // Se for JSON, tentar parsear
+    if (contentType.includes('application/json')) {
+        try {
+            const jsonData = await response.json();
+            console.log(`  Resposta JSON recebida, chaves:`, Object.keys(jsonData));
+            // Se retornou um objeto com propriedade, pode ser que o base64 esteja dentro
+            if (jsonData && typeof jsonData === 'object') {
+                data = jsonData.base64 || jsonData.data || jsonData.pdf || jsonData.arquivo || jsonData.conteudo;
+                // Se ainda não encontrou, tentar pegar a primeira propriedade string longa
+                if (!data) {
+                    for (const key in jsonData) {
+                        if (typeof jsonData[key] === 'string' && jsonData[key].length > 100) {
+                            data = jsonData[key];
+                            break;
+                        }
+                    }
+                }
+                if (!data) {
+                    data = JSON.stringify(jsonData);
+                }
+            } else {
+                data = jsonData;
+            }
+        } catch (e) {
+            console.log(`  Erro ao parsear JSON, tentando como texto:`, e.message);
+            data = await response.text();
+        }
+    } else {
+        data = await response.text();
+    }
+    
+    // Converter para string se necessário
+    if (typeof data !== 'string') {
+        data = String(data);
+    }
+    
+    console.log(`  Tamanho da resposta: ${data.length} caracteres`);
+    console.log(`  Primeiros 100 caracteres: ${data.substring(0, 100)}`);
+    
+    // Verificar se retornou erro HTML
+    if (data && data.includes('Este documento não está vinculado')) {
+        console.log(`  Erro: Documento não vinculado`);
+        return null;
+    }
+    
+    // Verificar se é HTML de erro
+    if (data && (data.includes('<style') || data.includes('<div') || data.includes('<!DOCTYPE'))) {
+        console.log(`  Resposta parece ser HTML, não PDF`);
+        return null;
+    }
+    
+    // Se retornou base64 válido (não é HTML e não é JSON vazio)
+    if (data && data.trim().length > 0 && !data.startsWith('{') && !data.startsWith('[')) {
+        const trimmed = data.trim();
+        // Validar se parece base64 (caracteres alfanuméricos, +, /, =)
+        if (/^[A-Za-z0-9+/=]+$/.test(trimmed.replace(/\s/g, ''))) {
+            console.log(`  ✓ Base64 válido encontrado!`);
+            return trimmed;
+        } else {
+            console.log(`  Resposta não parece ser base64 válido`);
+        }
+    }
+    
+    return null;
+}
+
+// Tentar baixar PDF usando múltiplos endpoints
+async function downloadPDF(notaId, modeloNF, authHeader) {
     const apiBaseUrl = getApiBaseUrl();
     
-    // Tentar primeiro endpoint: /imprimir_nota
-    try {
-        const url1 = `${apiBaseUrl}/imprimir_nota`;
-        const options1 = {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': authHeader
-            },
-            body: JSON.stringify({
-                id: notaId,
-                base64: "S"
-            })
-        };
-
-        const response1 = await makeRequest(url1, options1);
-
-        if (response1.ok) {
-            const contentType = response1.headers.get('content-type') || '';
-            let data;
+    console.log(`Tentando baixar PDF para nota ${notaId} (Modelo: ${modeloNF || 'N/A'})`);
+    
+    // Lista de endpoints para tentar
+    const endpoints = [
+        // Endpoint padrão
+        `${apiBaseUrl}/imprimir_nota`,
+        // Endpoint específico por ID
+        `${apiBaseUrl}/vd_saida_${notaId}`,
+        // Endpoint alternativo
+        `${apiBaseUrl}/imprimir_nota/${notaId}`,
+        // Para modelos específicos, tentar endpoints alternativos
+    ];
+    
+    // Se for modelo ND ou 62, adicionar endpoints específicos
+    if (modeloNF === 'ND' || modeloNF === '62' || modeloNF === '13' || !modeloNF || modeloNF === '') {
+        endpoints.push(
+            `${apiBaseUrl}/imprimir_documento`,
+            `${apiBaseUrl}/imprimir_documento/${notaId}`,
+            `${apiBaseUrl}/documento/${notaId}/pdf`,
+            `${apiBaseUrl}/vd_saida/${notaId}/pdf`,
+            `${apiBaseUrl}/imprimir_nota_personalizada`,
+            `${apiBaseUrl}/imprimir_nota_personalizada/${notaId}`,
+            `${apiBaseUrl}/nota_personalizada/${notaId}`,
+            `${apiBaseUrl}/vd_saida/${notaId}/imprimir`
+        );
+    }
+    
+    // Tentar cada endpoint
+    for (let i = 0; i < endpoints.length; i++) {
+        const endpoint = endpoints[i];
+        try {
+            console.log(`Tentativa ${i + 1}/${endpoints.length}: ${endpoint}`);
             
-            // Se for JSON, tentar parsear
-            if (contentType.includes('application/json')) {
-                try {
-                    const jsonData = await response1.json();
-                    // Se retornou um objeto com propriedade, pode ser que o base64 esteja dentro
-                    if (jsonData && typeof jsonData === 'object') {
-                        data = jsonData.base64 || jsonData.data || JSON.stringify(jsonData);
-                    } else {
-                        data = jsonData;
-                    }
-                } catch (e) {
-                    data = await response1.text();
-                }
+            const options = {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': authHeader
+                },
+                body: JSON.stringify({
+                    id: notaId,
+                    base64: "S"
+                })
+            };
+
+            const response = await makeRequest(endpoint, options);
+            const pdfData = await processPDFResponse(response, endpoint);
+            
+            if (pdfData) {
+                console.log(`✓ PDF obtido com sucesso do endpoint: ${endpoint}`);
+                return pdfData;
             } else {
-                data = await response1.text();
+                console.log(`✗ Endpoint ${endpoint} não retornou PDF válido`);
             }
-            
-            // Converter para string se necessário
-            if (typeof data !== 'string') {
-                data = String(data);
-            }
-            
-            // Verificar se retornou erro HTML
-            if (data && data.includes('Este documento não está vinculado')) {
-                throw new Error('Documento não vinculado');
-            }
-            
-            // Se retornou base64 válido (não é HTML e não é JSON vazio)
-            if (data && !data.includes('<style') && !data.includes('<div') && data.trim().length > 0 && !data.startsWith('{')) {
-                return data.trim();
-            }
+        } catch (error) {
+            console.log(`✗ Erro no endpoint ${endpoint}:`, error.message);
         }
-    } catch (error) {
-        console.log(`Erro no primeiro endpoint para nota ${notaId}:`, error.message);
+    }
+    
+    // Se nenhum endpoint funcionou, tentar GET como último recurso
+    console.log('Tentando método GET como último recurso...');
+    const getEndpoints = [
+        `${apiBaseUrl}/vd_saida_${notaId}?base64=S`,
+        `${apiBaseUrl}/imprimir_nota/${notaId}?base64=S`,
+    ];
+    
+    for (const endpoint of getEndpoints) {
+        try {
+            console.log(`Tentando GET: ${endpoint}`);
+            const response = await makeRequest(endpoint, {
+                method: 'GET',
+                headers: {
+                    'Authorization': authHeader
+                }
+            });
+            
+            const pdfData = await processPDFResponse(response, endpoint);
+            if (pdfData) {
+                console.log(`✓ PDF obtido com sucesso via GET: ${endpoint}`);
+                return pdfData;
+            }
+        } catch (error) {
+            console.log(`✗ Erro no GET ${endpoint}:`, error.message);
+        }
     }
 
-    // Tentar segundo endpoint: /vd_saida_{id}
-    try {
-        const url2 = `${apiBaseUrl}/vd_saida_${notaId}`;
-        const options2 = {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': authHeader
-            },
-            body: JSON.stringify({
-                id: notaId,
-                base64: "S"
-            })
-        };
-
-        const response2 = await makeRequest(url2, options2);
-
-        if (response2.ok) {
-            const contentType = response2.headers.get('content-type') || '';
-            let data;
-            
-            // Se for JSON, tentar parsear
-            if (contentType.includes('application/json')) {
-                try {
-                    const jsonData = await response2.json();
-                    // Se retornou um objeto com propriedade, pode ser que o base64 esteja dentro
-                    if (jsonData && typeof jsonData === 'object') {
-                        data = jsonData.base64 || jsonData.data || JSON.stringify(jsonData);
-                    } else {
-                        data = jsonData;
-                    }
-                } catch (e) {
-                    data = await response2.text();
-                }
-            } else {
-                data = await response2.text();
-            }
-            
-            // Converter para string se necessário
-            if (typeof data !== 'string') {
-                data = String(data);
-            }
-            
-            // Verificar se retornou erro HTML
-            if (data && data.includes('Este documento não está vinculado')) {
-                return null;
-            }
-            
-            // Se retornou base64 válido (não é HTML e não é JSON vazio)
-            if (data && !data.includes('<style') && !data.includes('<div') && data.trim().length > 0 && !data.startsWith('{')) {
-                return data.trim();
-            }
-        }
-    } catch (error) {
-        console.log(`Erro no segundo endpoint para nota ${notaId}:`, error.message);
-    }
-
+    console.log(`✗ Nenhum endpoint funcionou para nota ${notaId}`);
     return null;
 }
 
