@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Consulta de Notas Fiscais - Exemplo de Implementação</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📄 Consulta de Notas Fiscais</h1>
+            <p class="subtitle">Exemplo de Implementação</p>
+        </header>
+
+        <div class="card">
+            <h2>Configurações</h2>
+            <form id="configForm">
+                <div class="form-group">
+                    <label for="apiDomain">Domínio da API:</label>
+                    <input type="text" id="apiDomain" placeholder="https://meudominio.com" value="https://meudominio.com" required>
+                    <small class="form-hint">URL base da API (sem /webservice/v1)</small>
+                </div>
+                <div class="form-group">
+                    <label for="username">Usuário (Basic Auth):</label>
+                    <input type="text" id="username" placeholder="Digite o usuário" required>
+                </div>
+                <div class="form-group">
+                    <label for="password">Senha (Basic Auth):</label>
+                    <input type="password" id="password" placeholder="Digite a senha" required>
+                </div>
+                <div class="form-group">
+                    <label for="clientId">ID do Cliente:</label>
+                    <input type="text" id="clientId" placeholder="Ex: 25633" required>
+                </div>
+                <div class="form-group">
+                    <label for="monthYear">Mês/Ano:</label>
+                    <select id="monthYear" required>
+                        <option value="">Selecione o mês</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="useCorsProxy">
+                        Usar proxy CORS local (se houver erro de CORS)
+                    </label>
+                    <small class="form-hint">Marque esta opção e execute "node proxy-server.js" em um terminal para evitar erros de CORS</small>
+                </div>
+                <button type="submit" class="btn-primary">Buscar Notas Fiscais</button>
+            </form>
+        </div>
+
+        <div id="loading" class="loading hidden">
+            <div class="spinner"></div>
+            <p>Carregando notas fiscais...</p>
+        </div>
+
+        <div id="results" class="results hidden">
+            <h2>Resultados</h2>
+            <div id="summary" class="summary"></div>
+            <div class="table-container">
+                <table id="notasTable">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Número NF</th>
+                            <th>Modelo</th>
+                            <th>Série</th>
+                            <th>Data Emissão</th>
+                            <th>Valor Total</th>
+                            <th>Status</th>
+                            <th>PDF</th>
+                        </tr>
+                    </thead>
+                    <tbody id="notasTableBody">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="error" class="error hidden"></div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
+
